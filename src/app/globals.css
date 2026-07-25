@@ -1194,3 +1194,181 @@ strong {
     transition-duration: 0.01ms !important;
   }
 }
+
+.mode-card.prevention-path {
+  background: #f0e9f6;
+  border-color: #bda8cd;
+}
+
+.combined-stage {
+  display: grid;
+  gap: 34px;
+}
+
+.substep-title {
+  margin-bottom: 14px;
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.transcript-card,
+.creation-trace {
+  padding: 22px;
+  background: #edf7f2;
+  border: 1px solid #9fc9ba;
+  border-radius: var(--radius-md);
+}
+
+.transcript-card blockquote {
+  margin: 16px 0;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  background: var(--paper);
+  border-left: 4px solid var(--forest-light);
+  border-radius: 10px;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.transcript-safety {
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.conflict-alert {
+  margin-top: 16px;
+  padding: 16px;
+  color: #641f18;
+  background: #fff0eb;
+  border: 1px solid #e3a794;
+  border-radius: 12px;
+}
+
+.conflict-alert p {
+  margin: 5px 0 0;
+}
+
+.transcript-actions {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.acceptance-note {
+  margin: 14px 0 0;
+  color: #155444;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.error-card {
+  color: var(--danger);
+  background: #fff0eb;
+  border-color: #e3a794;
+}
+
+.review-confirm {
+  width: 100%;
+  min-height: 56px;
+  margin-top: 18px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.review-confirm span {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: var(--forest);
+  border: 1px solid var(--forest);
+  border-radius: 50%;
+}
+
+.review-confirm[aria-pressed="false"] span {
+  background: transparent;
+  border-color: #9bacaa;
+}
+
+.review-confirm:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.paired-grid {
+  grid-template-columns: 1fr;
+}
+
+.paired-grid .shared-action {
+  margin: 0;
+}
+
+.creation-trace {
+  margin: 0 0 22px;
+  background: #eef2f1;
+  border-color: var(--line);
+}
+
+.creation-trace summary {
+  cursor: pointer;
+  font-weight: 850;
+}
+
+.creation-trace > p {
+  margin: 14px 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.creation-trace dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.creation-trace dl div {
+  min-width: 0;
+  padding: 11px;
+  overflow-wrap: anywhere;
+  background: var(--paper);
+  border-radius: 9px;
+}
+
+.creation-trace dt {
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.creation-trace dd {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+@media (max-width: 500px) {
+  .transcript-actions {
+    flex-direction: column;
+  }
+
+  .transcript-actions .button,
+  .transcript-actions .text-button {
+    width: 100%;
+  }
+
+  .creation-trace dl {
+    grid-template-columns: 1fr;
+  }
+}

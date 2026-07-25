@@ -66,8 +66,10 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+npm run test:e2e
 npm audit
 npm run secret:scan
+npm run load:smoke -- <production-url>
 ```
 
 No warning is ignored merely because the demo still runs.

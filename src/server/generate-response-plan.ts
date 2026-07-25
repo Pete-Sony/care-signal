@@ -12,6 +12,7 @@ import {
 } from "@/domain/contracts";
 import {
   decideSafety,
+  extractTranscriptSafetySignals,
   isFixedSafetyRoute,
 } from "@/domain/safety";
 import { validateResponsePlan } from "@/domain/validation";
@@ -20,10 +21,6 @@ import type { ResponsePlanProvider } from "./gemini";
 
 export interface GenerateOptions {
   provider?: ResponsePlanProvider;
-  audio?: {
-    mimeType: string;
-    bytes: Uint8Array;
-  };
   forceFallback?: boolean;
 }
 
@@ -32,6 +29,9 @@ export async function generateResponsePlan(
   options: GenerateOptions = {},
 ): Promise<ResponsePlanEnvelope | SafetyRouteEnvelope> {
   const decision = decideSafety(request);
+  const voiceSafetySignals = extractTranscriptSafetySignals(
+    request.voiceTranscript,
+  );
 
   if (isFixedSafetyRoute(decision)) {
     return {
@@ -41,18 +41,27 @@ export async function generateResponsePlan(
     };
   }
 
-  const fallback = (reason: string): ResponsePlanEnvelope => ({
-    ok: true,
-    plan: createFallbackPlan(request, decision),
-    meta: {
+  const fallback = (reason: string): ResponsePlanEnvelope => {
+    const plan = createFallbackPlan(request, decision);
+    return {
+      ok: true,
+      plan,
+      meta: {
       contractVersion: CONTRACT_VERSION,
       policyVersion: POLICY_VERSION,
       contentVersion: CONTENT_VERSION,
       promptVersion: PROMPT_VERSION,
       provider: "reviewed-fallback",
       fallbackReason: reason,
-    },
-  });
+      safetyRoute: decision.route,
+      safetyReasonCode: decision.reasonCode,
+      consentedFields: request.consentedFields,
+      sourceIds: plan.sourceIds,
+      validationStatus: "reviewed_fallback",
+      voiceSafetySignals,
+      },
+    };
+  };
 
   if (options.forceFallback) return fallback("DEMO_MODE");
   if (!options.provider) return fallback("PROVIDER_NOT_CONFIGURED");
@@ -61,7 +70,6 @@ export async function generateResponsePlan(
     const candidate = await options.provider.generate({
       request,
       decision,
-      audio: options.audio,
     });
     const validation = validateResponsePlan(candidate, request, decision);
 
@@ -78,6 +86,12 @@ export async function generateResponsePlan(
         contentVersion: CONTENT_VERSION,
         promptVersion: PROMPT_VERSION,
         provider: options.provider.name,
+        safetyRoute: decision.route,
+        safetyReasonCode: decision.reasonCode,
+        consentedFields: request.consentedFields,
+        sourceIds: validation.plan.sourceIds,
+        validationStatus: "passed",
+        voiceSafetySignals,
       },
     };
   } catch (error) {

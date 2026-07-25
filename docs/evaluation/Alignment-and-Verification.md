@@ -6,8 +6,8 @@ Verified: 2026-07-25
 
 | Problem requirement | Implementation evidence | Automated evidence | Status |
 | --- | --- | --- | --- |
-| Multi-modal | Tap cards, optional foreground audio, visual scripts, speech synthesis, copy, and Web Share | Primary browser journey; voice-denial fallback is explicit | Implemented |
-| GenAI-powered | One Google Gemini request composes both scripts through Vercel AI Gateway | Fake-provider success/unsafe-output integration tests; live Gateway request reaches account billing gate | Implemented; account activation required for live output |
+| Multi-modal | Tap cards, optional reviewed voice transcript, visual scripts, speech synthesis, copy, and Web Share | Transcript-conflict and voice-denial browser tests | Implemented |
+| GenAI-powered | Gemini transcribes optional voice and composes bounded paired scripts through Vercel AI Gateway | Fake-provider validation tests; live Gateway reaches account billing gate | Implemented; account activation required for live output |
 | Recovery and prevention | Immediate support path and individual-led rehearsal path | Browser rehearsal journey | Implemented |
 | Individuals | Dominant **I need support now** entry and first-person result card | Mobile and desktop primary browser journey | Implemented |
 | Caregivers | Secondary observed-facts path, response, question, boundary, and safety route | Caregiver emergency browser journey | Implemented |
@@ -15,7 +15,7 @@ Verified: 2026-07-25
 | Personalized emergency scripts | Selected observations populate a fixed dispatcher script with unknown cause stated | Dispatcher unit tests and 112 browser journey | Implemented |
 | Educational resources | Reviewed registry with stable IDs, publisher, jurisdiction, URL, and review date | Registry and source-allowlist tests | Implemented |
 | Contextual safety tools | Medical danger, uncertainty, caregiver danger, urgent support, consent, fallback, and offline content | 11 fixed-route safety cases plus API bypass | Implemented |
-| Highest cognitive load | One decision type per screen, large controls, short scripts, read-aloud, no login or blank prompt | 390 × 844 browser and visual verification | Implemented |
+| Highest cognitive load | Three stages, large controls, short scripts, read-aloud, no login or blank prompt | Mobile/desktop browser and visual verification | Implemented |
 
 ## Code-quality evidence
 
@@ -35,14 +35,16 @@ Verified: 2026-07-25
 ```text
 lint                 pass
 strict typecheck     pass
-unit/integration     33 pass
-browser journeys     6 pass
+unit/integration     40 pass
+browser checks       13 pass; 1 intentional project skip
 production build     pass
 secret scan          pass
 npm audit            0 vulnerabilities
 runtime home         HTTP 200
 emergency API        HTTP 409; modelMayGenerate=false
 visual QA            desktop home + 390x844 result pass
+hosted capacity      100-request smoke required at release
+deployment firewall /api/* 60 requests/minute/IP
 ```
 
 ## Remaining external account gate

@@ -20,9 +20,14 @@ import {
   PROMPT_VERSION,
   type ConsentField,
   type ResponsePlanEnvelope,
+  type Role,
 } from "@/domain/contracts";
 import { createFallbackPlan } from "@/domain/fallback";
-import { decideSafety, isFixedSafetyRoute } from "@/domain/safety";
+import {
+  decideSafety,
+  isFixedSafetyRoute,
+  reconcileTranscriptSafety,
+} from "@/domain/safety";
 import {
   canContinue,
   createResponsePlanRequest,
@@ -34,63 +39,34 @@ import {
 import { ChoiceGrid } from "./ChoiceGrid";
 import { EmergencyView } from "./EmergencyView";
 import { ResultView } from "./ResultView";
-import { VoiceCapture } from "./VoiceCapture";
+import { VoiceCapture, type VoiceRecording } from "./VoiceCapture";
 
-const progressSteps: SessionStep[] = [
-  "role",
-  "situation",
-  "observations",
-  "goal",
-  "relationship",
-  "tone",
-  "consent",
-];
+const progressSteps: SessionStep[] = ["context", "support", "confirm"];
 
 const stepCopy: Partial<
   Record<SessionStep, { eyebrow: string; title: string; description: string }>
 > = {
-  role: {
-    eyebrow: "Start with your perspective",
-    title: "Who needs support?",
+  context: {
+    eyebrow: "Step 1 of 3 · Role and situation",
+    title: "What is happening?",
     description:
-      "Each person gets their own path. Neither role grants access to the other person’s information.",
+      "Choose the closest fit. CareSignal does not use these choices to diagnose anyone.",
   },
-  situation: {
-    eyebrow: "One choice at a time",
-    title: "What kind of moment is this?",
+  support: {
+    eyebrow: "Step 2 of 3 · Safety and support",
+    title: "What matters right now?",
     description:
-      "Choose the closest fit. CareSignal does not use this choice to diagnose anyone.",
+      "Choose one observable fact and one practical outcome. Uncertainty uses the safer route.",
   },
-  observations: {
-    eyebrow: "Safety check",
-    title: "What can you observe right now?",
+  confirm: {
+    eyebrow: "Step 3 of 3 · Personalize and confirm",
+    title: "Review what may shape the plan",
     description:
-      "Choose facts, not a diagnosis. If you are unsure, CareSignal uses the more protective route.",
-  },
-  goal: {
-    eyebrow: "Define useful support",
-    title: "What should happen next?",
-    description:
-      "Choose one practical outcome. The paired scripts will support the same action.",
-  },
-  relationship: {
-    eyebrow: "Adjust the language",
-    title: "Who is the other person?",
-    description:
-      "This changes wording only. It does not connect to contacts or share anything.",
-  },
-  tone: {
-    eyebrow: "Make it sound usable",
-    title: "How should the words feel?",
-    description: "The meaning and safety boundaries stay the same.",
-  },
-  consent: {
-    eyebrow: "Review before generation",
-    title: "What may shape the paired script?",
-    description:
-      "Nothing is shared automatically. Select only the context you want included in this request.",
+      "Choose the wording and context. Nothing is shared or sent automatically.",
   },
 };
+
+type TranscriptionState = "idle" | "transcribing" | "ready" | "error";
 
 function StepHeader({ step }: { step: SessionStep }) {
   const copy = stepCopy[step];
@@ -106,18 +82,72 @@ function StepHeader({ step }: { step: SessionStep }) {
 
 export function CareSignalApp() {
   const [state, dispatch] = useReducer(sessionReducer, initialSessionState);
-  const [audio, setAudio] = useState<Blob | null>(null);
+  const [recording, setRecording] = useState<VoiceRecording | null>(null);
+  const [transcript, setTranscript] = useState<string | null>(null);
+  const [transcriptionState, setTranscriptionState] =
+    useState<TranscriptionState>("idle");
+  const [voiceAccepted, setVoiceAccepted] = useState(false);
+  const [conflictConfirmed, setConflictConfirmed] = useState(false);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const submissionStarted = useRef(false);
 
   const currentProgress = progressSteps.indexOf(state.step);
+  const reviewedTranscript =
+    voiceAccepted && transcript ? transcript : undefined;
   const request =
     state.step === "loading" ||
     state.step === "emergency" ||
     state.step === "result"
-      ? createResponsePlanRequest(state)
+      ? createResponsePlanRequest(state, reviewedTranscript)
       : null;
   const decision = request ? decideSafety(request) : null;
+  const voiceSafety = reconcileTranscriptSafety(
+    state.observationIds,
+    transcript ?? undefined,
+  );
+
+  useEffect(() => {
+    if (!recording) return;
+    const currentRecording = recording;
+    let active = true;
+
+    async function transcribe() {
+      setTranscriptionState("transcribing");
+      setTranscript(null);
+      setVoiceAccepted(false);
+      setConflictConfirmed(false);
+
+      const form = new FormData();
+      form.set("audio", currentRecording.audio, "care-signal-voice.webm");
+      form.set("durationMs", String(currentRecording.durationMs));
+
+      try {
+        const response = await fetch("/api/transcribe", {
+          method: "POST",
+          body: form,
+        });
+        const payload = (await response.json()) as {
+          ok?: boolean;
+          transcript?: string;
+        };
+        if (!response.ok || !payload.ok || !payload.transcript) {
+          throw new Error("Transcription failed");
+        }
+        if (active) {
+          setTranscript(payload.transcript);
+          setTranscriptionState("ready");
+        }
+      } catch {
+        if (active) setTranscriptionState("error");
+      }
+    }
+
+    void transcribe();
+    return () => {
+      active = false;
+    };
+  }, [recording]);
 
   useEffect(() => {
     if (state.step !== "loading" || !request || !decision) return;
@@ -135,9 +165,6 @@ export function CareSignalApp() {
 
       const form = new FormData();
       form.set("input", JSON.stringify(request));
-      if (audio && request.consentedFields.includes("voice_context")) {
-        form.set("audio", audio, "care-signal-context.webm");
-      }
 
       try {
         const response = await fetch("/api/response-plan", {
@@ -150,9 +177,10 @@ export function CareSignalApp() {
         }
         if (active) dispatch({ type: "SHOW_RESULT", result: payload });
       } catch {
+        const plan = createFallbackPlan(request, decision);
         const fallback: ResponsePlanEnvelope = {
           ok: true,
-          plan: createFallbackPlan(request, decision),
+          plan,
           meta: {
             contractVersion: CONTRACT_VERSION,
             policyVersion: POLICY_VERSION,
@@ -160,6 +188,12 @@ export function CareSignalApp() {
             promptVersion: PROMPT_VERSION,
             provider: "browser-reviewed-fallback",
             fallbackReason: "NETWORK_OR_API_ERROR",
+            safetyRoute: decision.route,
+            safetyReasonCode: decision.reasonCode,
+            consentedFields: request.consentedFields,
+            sourceIds: plan.sourceIds,
+            validationStatus: "reviewed_fallback",
+            voiceSafetySignals: voiceSafety.transcriptObservations,
           },
         };
         if (active) {
@@ -168,8 +202,6 @@ export function CareSignalApp() {
           );
           dispatch({ type: "SHOW_RESULT", result: fallback });
         }
-      } finally {
-        setAudio(null);
       }
     }
 
@@ -177,28 +209,35 @@ export function CareSignalApp() {
     return () => {
       active = false;
     };
-  }, [audio, decision, request, state.step]);
+  }, [decision, request, state.step, voiceSafety.transcriptObservations]);
+
+  function clearVoice() {
+    setRecording(null);
+    setTranscript(null);
+    setTranscriptionState("idle");
+    setVoiceAccepted(false);
+    setConflictConfirmed(false);
+  }
 
   function reset() {
     window.speechSynthesis?.cancel();
-    setAudio(null);
+    clearVoice();
+    setReviewConfirmed(false);
     setRequestError(null);
     submissionStarted.current = false;
     dispatch({ type: "RESET" });
   }
 
   function startPath(
-    role: "individual" | "caregiver",
+    role: Role,
     mode: "support_now" | "rehearse",
   ) {
-    dispatch({ type: "START", mode });
-    dispatch({ type: "SELECT_ROLE", role });
-    dispatch({ type: "NEXT" });
+    dispatch({ type: "START", mode, role });
   }
 
   function openEmergency() {
     if (state.step === "welcome") {
-      dispatch({ type: "START", mode: "support_now" });
+      dispatch({ type: "START", mode: "support_now", role: "caregiver" });
     }
     dispatch({ type: "SELECT_ROLE", role: state.role ?? "caregiver" });
     dispatch({ type: "SELECT_SITUATION", situationId: "behaviour_changed" });
@@ -207,6 +246,18 @@ export function CareSignalApp() {
     dispatch({ type: "SELECT_RELATIONSHIP", relationshipId: "other" });
     dispatch({ type: "SELECT_TONE", toneId: "brief" });
     dispatch({ type: "SHOW_EMERGENCY" });
+  }
+
+  function submitReviewedPlan() {
+    const candidate = createResponsePlanRequest(
+      state,
+      voiceAccepted ? transcript ?? undefined : undefined,
+    );
+    if (isFixedSafetyRoute(decideSafety(candidate))) {
+      dispatch({ type: "SHOW_EMERGENCY" });
+      return;
+    }
+    dispatch({ type: "SUBMIT" });
   }
 
   if (state.step === "welcome") {
@@ -224,8 +275,8 @@ export function CareSignalApp() {
             </h1>
             <p className="hero-lede">
               If you are navigating substance use, CareSignal turns a few
-              taps—and optional voice—into a clear request for someone you
-              trust. You stay in control of what is shared.
+              taps—and optional reviewed voice—into a clear request for someone
+              you trust. You stay in control of what is used.
             </p>
             <div className="trust-row" aria-label="Core product boundaries">
               <span>No account</span>
@@ -234,7 +285,7 @@ export function CareSignalApp() {
             </div>
           </div>
           <div className="mode-panel">
-            <p className="eyebrow">What do you need?</p>
+            <p className="eyebrow">Choose a path</p>
             <button
               className="mode-card primary-path"
               onClick={() => startPath("individual", "support_now")}
@@ -242,9 +293,18 @@ export function CareSignalApp() {
             >
               <span>
                 <strong>I need support now</strong>
-                <small>
-                  Create a clear request without having to explain everything.
-                </small>
+                <small>Create a clear request without explaining everything.</small>
+              </span>
+              <span aria-hidden="true">→</span>
+            </button>
+            <button
+              className="mode-card prevention-path"
+              onClick={() => startPath("individual", "rehearse")}
+              type="button"
+            >
+              <span>
+                <strong>Build a prevention plan</strong>
+                <small>Practise words, support, and boundaries while calm.</small>
               </span>
               <span aria-hidden="true">→</span>
             </button>
@@ -255,26 +315,11 @@ export function CareSignalApp() {
             >
               <span>
                 <strong>I’m supporting someone</strong>
-                <small>
-                  Respond to observable facts without diagnosing or taking
-                  control.
-                </small>
+                <small>Respond to facts without diagnosing or taking control.</small>
               </span>
               <span aria-hidden="true">→</span>
             </button>
-            <button
-              className="practice-link"
-              onClick={() => startPath("individual", "rehearse")}
-              type="button"
-            >
-              Practise my support plan for later
-              <span aria-hidden="true">→</span>
-            </button>
-            <button
-              className="emergency-link"
-              onClick={openEmergency}
-              type="button"
-            >
+            <button className="emergency-link" onClick={openEmergency} type="button">
               <span aria-hidden="true">!</span>
               I may need emergency help
             </button>
@@ -283,18 +328,18 @@ export function CareSignalApp() {
         <section className="proof-strip" aria-label="How CareSignal works">
           <article>
             <span>01</span>
-            <strong>Tap what is happening</strong>
-            <p>No blank prompt or long assessment.</p>
+            <strong>Three short stages</strong>
+            <p>No blank prompt, account, or long assessment.</p>
           </article>
           <article>
             <span>02</span>
             <strong>Safety rules run first</strong>
-            <p>Immediate danger never waits for AI.</p>
+            <p>Selected and spoken danger signals never wait for AI.</p>
           </article>
           <article>
             <span>03</span>
             <strong>Your request leads</strong>
-            <p>Gemini aligns the caregiver response to the support you choose.</p>
+            <p>Gemini aligns both scripts to one shared action.</p>
           </article>
         </section>
       </main>
@@ -305,7 +350,12 @@ export function CareSignalApp() {
     return (
       <EmergencyView
         decision={decision}
-        observations={request.observationIds}
+        observations={
+          reconcileTranscriptSafety(
+            request.observationIds,
+            request.voiceTranscript,
+          ).effectiveObservations
+        }
         onReset={reset}
       />
     );
@@ -331,25 +381,51 @@ export function CareSignalApp() {
         <p className="eyebrow">Building one coordinated response</p>
         <h1>Pairing the words for both sides…</h1>
         <p>
-          Safety rules have already run. If generation fails, a reviewed plan
-          will appear instead.
+          Deterministic safety rules have already run. If generation fails, a
+          reviewed plan will appear instead.
         </p>
       </main>
     );
   }
 
-  const choices =
-    state.step === "situation" && state.role && state.mode
+  const situationChoices =
+    state.role && state.mode
       ? getSituationChoices(state.role, state.mode)
       : [];
+  const voiceNeedsReview = Boolean(recording);
+  const voiceReady =
+    !voiceNeedsReview ||
+    (transcriptionState === "ready" &&
+      voiceAccepted &&
+      (!voiceSafety.hasConflict || conflictConfirmed));
+  const maySubmit =
+    state.step === "confirm" &&
+    canContinue(state) &&
+    reviewConfirmed &&
+    voiceReady;
+  const selectedObservationDecision =
+    state.step === "support" &&
+    state.role &&
+    state.situationId &&
+    state.observationIds.length > 0
+      ? decideSafety({
+          role: state.role,
+          situationId: state.situationId,
+          observationIds: state.observationIds,
+        })
+      : null;
+  const supportMayContinue =
+    canContinue(state) ||
+    Boolean(
+      selectedObservationDecision &&
+        isFixedSafetyRoute(selectedObservationDecision),
+    );
 
   return (
     <main className="flow-shell" id="main-content">
       <div className="flow-topline">
         <button className="brand-button" onClick={reset} type="button">
-          <span className="brand-mark" aria-hidden="true">
-            C
-          </span>
+          <span className="brand-mark" aria-hidden="true">C</span>
           CareSignal
         </button>
         <button className="safety-shortcut" onClick={openEmergency} type="button">
@@ -357,140 +433,267 @@ export function CareSignalApp() {
         </button>
       </div>
 
-      <div className="progress" aria-label="Journey progress">
-        <span
-          style={{
-            width: `${Math.max(
-              8,
-              ((currentProgress + 1) / progressSteps.length) * 100,
-            )}%`,
-          }}
-        />
+      <div
+        aria-label={`Journey progress: step ${currentProgress + 1} of 3`}
+        className="progress"
+        role="progressbar"
+        aria-valuemin={1}
+        aria-valuemax={3}
+        aria-valuenow={currentProgress + 1}
+      >
+        <span style={{ width: `${((currentProgress + 1) / 3) * 100}%` }} />
       </div>
 
       <section className="step-panel">
         <StepHeader step={state.step} />
 
-        {state.step === "role" && (
-          <ChoiceGrid
-            choices={roleChoices}
-            legend="Choose your role"
-            onSelect={(role) => dispatch({ type: "SELECT_ROLE", role })}
-            selected={state.role}
-          />
+        {state.step === "context" && (
+          <div className="combined-stage">
+            <section aria-labelledby="role-heading">
+              <h2 className="substep-title" id="role-heading">Your perspective</h2>
+              <ChoiceGrid
+                choices={roleChoices}
+                legend="Choose your role"
+                onSelect={(role) => dispatch({ type: "SELECT_ROLE", role })}
+                selected={state.role}
+              />
+            </section>
+            <section aria-labelledby="situation-heading">
+              <h2 className="substep-title" id="situation-heading">
+                Closest situation
+              </h2>
+              <ChoiceGrid
+                choices={situationChoices}
+                legend="Choose the situation"
+                onSelect={(situationId) =>
+                  dispatch({ type: "SELECT_SITUATION", situationId })
+                }
+                selected={state.situationId}
+              />
+            </section>
+          </div>
         )}
 
-        {state.step === "situation" && (
-          <ChoiceGrid
-            choices={choices}
-            legend="Choose the situation"
-            onSelect={(situationId) =>
-              dispatch({ type: "SELECT_SITUATION", situationId })
-            }
-            selected={state.situationId}
-          />
+        {state.step === "support" && state.role && (
+          <div className="combined-stage">
+            <section aria-labelledby="safety-heading">
+              <h2 className="substep-title" id="safety-heading">
+                Observable safety
+              </h2>
+              <ChoiceGrid
+                choices={observationChoices}
+                legend="Choose one observable fact"
+                onSelect={(observationId) =>
+                  dispatch({ type: "SELECT_OBSERVATION", observationId })
+                }
+                selected={state.observationIds[0]}
+              />
+            </section>
+            <section aria-labelledby="goal-heading">
+              <h2 className="substep-title" id="goal-heading">
+                Desired support
+              </h2>
+              <ChoiceGrid
+                choices={goalChoicesByRole[state.role]}
+                legend="Choose a support goal"
+                onSelect={(goalId) => dispatch({ type: "SELECT_GOAL", goalId })}
+                selected={state.goalId}
+              />
+            </section>
+          </div>
         )}
 
-        {state.step === "observations" && (
-          <ChoiceGrid
-            choices={observationChoices}
-            legend="Choose one observable fact"
-            onSelect={(observationId) =>
-              dispatch({ type: "SELECT_OBSERVATION", observationId })
-            }
-            selected={state.observationIds[0]}
-          />
-        )}
-
-        {state.step === "goal" && state.role && (
-          <ChoiceGrid
-            choices={goalChoicesByRole[state.role]}
-            legend="Choose a support goal"
-            onSelect={(goalId) => dispatch({ type: "SELECT_GOAL", goalId })}
-            selected={state.goalId}
-          />
-        )}
-
-        {state.step === "relationship" && (
-          <ChoiceGrid
-            choices={relationshipChoices}
-            legend="Choose the relationship"
-            onSelect={(relationshipId) =>
-              dispatch({ type: "SELECT_RELATIONSHIP", relationshipId })
-            }
-            selected={state.relationshipId}
-          />
-        )}
-
-        {state.step === "tone" && (
-          <ChoiceGrid
-            choices={toneChoices}
-            legend="Choose the tone"
-            onSelect={(toneId) => dispatch({ type: "SELECT_TONE", toneId })}
-            selected={state.toneId}
-          />
-        )}
-
-        {state.step === "consent" && (
-          <>
-            <ChoiceGrid
-              choices={consentChoices}
-              legend="Choose which context may shape the script"
-              multi
-              onSelect={(field) =>
-                dispatch({
-                  type: "TOGGLE_CONSENT",
-                  field: field as ConsentField,
-                })
-              }
-              selectedMany={state.consentedFields}
-            />
+        {state.step === "confirm" && (
+          <div className="combined-stage">
+            <section aria-labelledby="relationship-heading">
+              <h2 className="substep-title" id="relationship-heading">
+                Relationship
+              </h2>
+              <ChoiceGrid
+                choices={relationshipChoices}
+                legend="Choose the relationship"
+                onSelect={(relationshipId) =>
+                  dispatch({ type: "SELECT_RELATIONSHIP", relationshipId })
+                }
+                selected={state.relationshipId}
+              />
+            </section>
+            <section aria-labelledby="tone-heading">
+              <h2 className="substep-title" id="tone-heading">Tone</h2>
+              <ChoiceGrid
+                choices={toneChoices}
+                legend="Choose the tone"
+                onSelect={(toneId) => dispatch({ type: "SELECT_TONE", toneId })}
+                selected={state.toneId}
+              />
+            </section>
+            <section aria-labelledby="consent-heading">
+              <h2 className="substep-title" id="consent-heading">
+                Context Gemini may use
+              </h2>
+              <ChoiceGrid
+                choices={consentChoices}
+                legend="Choose which context may shape the script"
+                multi
+                onSelect={(field) => {
+                  dispatch({
+                    type: "TOGGLE_CONSENT",
+                    field: field as ConsentField,
+                  });
+                  setReviewConfirmed(false);
+                  if (field === "voice_context" && state.consentedFields.includes(field)) {
+                    clearVoice();
+                  }
+                }}
+                selectedMany={state.consentedFields}
+              />
+            </section>
 
             {state.consentedFields.includes("voice_context") && (
-              <VoiceCapture audio={audio} onChange={setAudio} />
+              <>
+                <VoiceCapture recording={recording} onChange={setRecording} />
+                {transcriptionState === "transcribing" && (
+                  <p className="inline-notice" role="status">
+                    Transcribing for your review. Nothing is sent to plan
+                    generation yet.
+                  </p>
+                )}
+                {transcriptionState === "error" && (
+                  <section className="transcript-card error-card" role="alert">
+                    <h3>Voice could not be transcribed</h3>
+                    <p>Remove it and continue with tap choices.</p>
+                    <button className="button secondary" onClick={clearVoice} type="button">
+                      Remove voice note
+                    </button>
+                  </section>
+                )}
+                {transcriptionState === "ready" && transcript && (
+                  <section className="transcript-card" aria-labelledby="transcript-title">
+                    <p className="eyebrow">Transcript review</p>
+                    <h3 id="transcript-title">Check what Gemini transcribed</h3>
+                    <blockquote>{transcript}</blockquote>
+                    <div className="transcript-safety">
+                      <strong>Deterministic safety check:</strong>{" "}
+                      {voiceSafety.transcriptObservations.length > 0
+                        ? voiceSafety.transcriptObservations
+                            .map(getObservationLabel)
+                            .join(", ")
+                        : "No emergency phrase was matched."}
+                    </div>
+                    {voiceSafety.hasConflict && (
+                      <div className="conflict-alert" role="alert">
+                        <strong>Safety answers conflict.</strong>
+                        <p>
+                          The voice note may describe{" "}
+                          {voiceSafety.transcriptObservations
+                            .map(getObservationLabel)
+                            .join(", ")}
+                          , while your tap answer was{" "}
+                          {state.observationIds[0]
+                            ? getObservationLabel(state.observationIds[0])
+                            : "not selected"}
+                          . Keeping this note uses the safer emergency route.
+                        </p>
+                      </div>
+                    )}
+                    <div className="transcript-actions">
+                      <button
+                        className="button primary"
+                        onClick={() => {
+                          setVoiceAccepted(true);
+                          setConflictConfirmed(voiceSafety.hasConflict);
+                          setReviewConfirmed(false);
+                        }}
+                        type="button"
+                      >
+                        {voiceSafety.hasConflict
+                          ? "Confirm safer emergency route"
+                          : "Accept transcript"}
+                      </button>
+                      <button className="button secondary" onClick={clearVoice} type="button">
+                        Remove voice note
+                      </button>
+                      <button
+                        className="text-button"
+                        onClick={() => dispatch({ type: "BACK" })}
+                        type="button"
+                      >
+                        Change safety answer
+                      </button>
+                    </div>
+                    {voiceAccepted && (
+                      <p className="acceptance-note" role="status">
+                        Transcript accepted. It will be included in the visible
+                        consent summary below.
+                      </p>
+                    )}
+                  </section>
+                )}
+              </>
             )}
 
             <section className="review-card" aria-labelledby="review-title">
-              <p className="eyebrow">Your current selections</p>
-              <h2 id="review-title">Review before continuing</h2>
+              <p className="eyebrow">Exact generation context</p>
+              <h2 id="review-title">What will be sent to Gemini</h2>
               <dl>
                 <div>
                   <dt>Mode</dt>
-                  <dd>
-                    {state.mode === "rehearse"
-                      ? "Practise for later"
-                      : "Support right now"}
-                  </dd>
+                  <dd>{state.mode === "rehearse" ? "Prevention rehearsal" : "Support now"}</dd>
                 </div>
                 <div>
                   <dt>Perspective</dt>
-                  <dd>
-                    {state.role === "individual" ? "Individual" : "Caregiver"}
-                  </dd>
+                  <dd>{state.role === "individual" ? "Individual" : "Caregiver"}</dd>
                 </div>
                 <div>
                   <dt>Situation</dt>
                   <dd>
-                    {state.situationId
+                    {state.consentedFields.includes("situation") && state.situationId
                       ? getSituationLabel(state.situationId)
-                      : "Not selected"}
+                      : "Not shared"}
                   </dd>
                 </div>
                 <div>
                   <dt>Observation</dt>
                   <dd>
-                    {state.observationIds[0]
+                    {state.consentedFields.includes("observations") &&
+                    state.observationIds[0]
                       ? getObservationLabel(state.observationIds[0])
-                      : "Not selected"}
+                      : "Not shared"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Support goal</dt>
+                  <dd>
+                    {state.consentedFields.includes("goal")
+                      ? "Selected goal shared"
+                      : "Not shared"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Voice transcript</dt>
+                  <dd>
+                    {reviewedTranscript
+                      ? reviewedTranscript
+                      : "Not shared"}
                   </dd>
                 </div>
               </dl>
               <p>
-                CareSignal creates a draft. It does not notify anyone. Selected
-                voice is sent only with this request.
+                Safety routing is computed by local rules before generation.
+                CareSignal does not notify anyone.
               </p>
+              <button
+                aria-pressed={reviewConfirmed}
+                className="review-confirm"
+                disabled={!voiceReady}
+                onClick={() => setReviewConfirmed((value) => !value)}
+                type="button"
+              >
+                <span aria-hidden="true">{reviewConfirmed ? "✓" : ""}</span>
+                I reviewed what will be sent
+              </button>
             </section>
-          </>
+          </div>
         )}
 
         <div className="flow-actions">
@@ -501,20 +704,27 @@ export function CareSignalApp() {
           >
             Back
           </button>
-          {state.step === "consent" ? (
+          {state.step === "confirm" ? (
             <button
               className="button primary"
-              onClick={() => dispatch({ type: "SUBMIT" })}
+              disabled={!maySubmit}
+              onClick={submitReviewedPlan}
               type="button"
             >
-              Create paired response
+              {voiceSafety.hasConflict && conflictConfirmed
+                ? "Show the safer emergency route"
+                : "Create paired response"}
             </button>
           ) : (
             <button
               className="button primary"
-              disabled={!canContinue(state)}
+              disabled={
+                state.step === "support"
+                  ? !supportMayContinue
+                  : !canContinue(state)
+              }
               onClick={() => {
-                if (state.step === "observations") {
+                if (state.step === "support") {
                   const previewRequest = {
                     role: state.role ?? "individual",
                     situationId: state.situationId ?? "need_to_talk",
@@ -532,7 +742,7 @@ export function CareSignalApp() {
               }}
               type="button"
             >
-              {state.step === "observations" &&
+              {state.step === "support" &&
               state.observationIds[0] &&
               state.observationIds[0] !== "no_immediate_danger"
                 ? "Show the safest next action"

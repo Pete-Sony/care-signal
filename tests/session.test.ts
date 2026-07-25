@@ -11,30 +11,26 @@ describe("sessionReducer", () => {
     let state = sessionReducer(initialSessionState, {
       type: "START",
       mode: "support_now",
-    });
-    state = sessionReducer(state, {
-      type: "SELECT_ROLE",
       role: "individual",
     });
-    state = sessionReducer(state, { type: "NEXT" });
     state = sessionReducer(state, {
       type: "SELECT_SITUATION",
       situationId: "craving_now",
     });
     state = sessionReducer(state, { type: "NEXT" });
 
-    expect(state.step).toBe("observations");
+    expect(state.step).toBe("support");
     expect(state.role).toBe("individual");
     expect(state.situationId).toBe("craving_now");
   });
 
   it("does not advance without the required selection", () => {
     const state = sessionReducer(
-      { ...initialSessionState, step: "role", mode: "support_now" },
+      { ...initialSessionState, step: "context", mode: "support_now" },
       { type: "NEXT" },
     );
 
-    expect(state.step).toBe("role");
+    expect(state.step).toBe("context");
   });
 
   it("reset erases all session context", () => {
@@ -54,7 +50,7 @@ describe("sessionReducer", () => {
 
   it("creates the API contract only from a complete session", () => {
     const request = createResponsePlanRequest({
-      step: "consent",
+      step: "confirm",
       mode: "rehearse",
       role: "caregiver",
       situationId: "difficult_conversation",
@@ -66,7 +62,7 @@ describe("sessionReducer", () => {
     });
 
     expect(request).toMatchObject({
-      contractVersion: "1.0",
+      contractVersion: "1.1",
       role: "caregiver",
       mode: "rehearse",
       language: "en-IN",

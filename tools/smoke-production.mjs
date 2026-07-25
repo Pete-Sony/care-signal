@@ -8,7 +8,7 @@ if (!baseUrl) {
 }
 
 const request = {
-  contractVersion: "1.0",
+  contractVersion: "1.1",
   role: "individual",
   mode: "support_now",
   situationId: "craving_now",
@@ -21,8 +21,18 @@ const request = {
 };
 
 const home = await fetch(baseUrl);
-if (!home.ok || !(await home.text()).includes("CareSignal")) {
+const homeText = await home.text();
+if (!home.ok || !homeText.includes("CareSignal")) {
   throw new Error(`Home smoke failed with HTTP ${home.status}`);
+}
+for (const header of [
+  "content-security-policy",
+  "strict-transport-security",
+  "x-frame-options",
+]) {
+  if (!home.headers.get(header)) {
+    throw new Error(`Missing production security header: ${header}`);
+  }
 }
 
 const planForm = new FormData();
@@ -35,7 +45,9 @@ const plan = await planResponse.json();
 if (
   !planResponse.ok ||
   !plan.ok ||
-  !["generated", "fallback"].includes(plan.plan?.providerStatus)
+  !["generated", "fallback"].includes(plan.plan?.providerStatus) ||
+  !plan.meta?.safetyRoute ||
+  !plan.meta?.validationStatus
 ) {
   throw new Error("Non-emergency response-plan smoke failed.");
 }
@@ -75,6 +87,8 @@ console.log(
       providerStatus: plan.plan.providerStatus,
       fallbackReason: plan.meta?.fallbackReason,
       emergencyBypass: "pass",
+      securityHeaders: "pass",
+      generationTrace: "pass",
     },
     null,
     2,

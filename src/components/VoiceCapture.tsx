@@ -4,16 +4,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const MAX_RECORDING_MS = 15_000;
 
-interface VoiceCaptureProps {
-  audio: Blob | null;
-  onChange: (audio: Blob | null) => void;
+export interface VoiceRecording {
+  audio: Blob;
+  durationMs: number;
 }
 
-export function VoiceCapture({ audio, onChange }: VoiceCaptureProps) {
+interface VoiceCaptureProps {
+  recording: VoiceRecording | null;
+  onChange: (recording: VoiceRecording | null) => void;
+}
+
+export function VoiceCapture({ recording, onChange }: VoiceCaptureProps) {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const startedAtRef = useRef(0);
   const [status, setStatus] = useState<
     "idle" | "requesting" | "recording" | "denied" | "unsupported"
   >("idle");
@@ -77,9 +83,18 @@ export function VoiceCapture({ audio, onChange }: VoiceCaptureProps) {
         const blob = new Blob(chunksRef.current, {
           type: recorder.mimeType || "audio/webm",
         });
-        if (blob.size > 0) onChange(blob);
+        if (blob.size > 0) {
+          onChange({
+            audio: blob,
+            durationMs: Math.min(
+              MAX_RECORDING_MS,
+              Math.max(1, Date.now() - startedAtRef.current),
+            ),
+          });
+        }
         releaseStream();
       };
+      startedAtRef.current = Date.now();
       recorder.start();
       setStatus("recording");
       timerRef.current = setTimeout(stopRecording, MAX_RECORDING_MS);
@@ -100,7 +115,7 @@ export function VoiceCapture({ audio, onChange }: VoiceCaptureProps) {
         </p>
       </div>
 
-      {audio ? (
+      {recording ? (
         <div className="voice-actions">
           <span className="status-chip success">Voice note ready</span>
           <button

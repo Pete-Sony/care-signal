@@ -12,7 +12,8 @@ CareSignal must prove the challenge in one complete journey:
 1. an individual or caregiver enters without signing in;
 2. large tap choices capture role, observable facts, goal, and consent;
 3. deterministic rules immediately handle medical danger and caregiver danger;
-4. Gemini converts bounded non-emergency context and optional voice into
+4. optional voice is transcribed, reviewed, and deterministically rechecked
+   for danger before Gemini converts bounded non-emergency context into
    compatible two-sided scripts;
 5. the result includes one shared action and a reviewed educational source;
 6. the user may listen, copy, or open the operating-system share surface; and
@@ -28,14 +29,14 @@ monitor, alert network, or emergency dispatcher.
 | Requirement | Executable evidence |
 | --- | --- |
 | Multi-modal | Tap and optional audio input; visual, read-aloud, copy, and share output |
-| GenAI core | Gemini creates one coherent paired plan from role, facts, goal, tone, consent, and voice |
+| GenAI core | Gemini transcribes optional voice and creates one coherent paired plan from consented context |
 | Recovery and prevention | Immediate coordinated support plus calm-time rehearsal |
 | Individual and caregiver | Independent entry paths and compatible generated outputs |
 | Zero typing | Every P0 journey completes without a keyboard |
 | Personalized emergency script | Fixed script inserts only confirmed observations and explicit unknowns |
 | Educational resources | Stable IDs resolve to reviewed source records; the model cannot create links |
 | Contextual safety | Medical danger, caregiver danger, urgent support, consent, and failure routes |
-| Highest cognitive load | One decision type per screen, large controls, short output, no blank prompt |
+| Highest cognitive load | Three compact stages, large controls, short output, no blank prompt |
 
 Alignment is a stop-ship gate: a requirement that exists only in documentation
 does not count.
@@ -61,7 +62,9 @@ does not count.
 - Medical-emergency and caregiver-safety bypasses.
 - Fixed India/112 reference configuration with explicit jurisdiction.
 - Non-emergency paired response plan.
-- Optional short foreground audio recording.
+- Optional short foreground audio, visible transcript review, and deterministic
+  transcript-safety reconciliation.
+- Deployment-wide API firewall rate limit plus endpoint quotas.
 - Server-owned Gemini structured output.
 - Schema, safety, consent, and source validation.
 - Deterministic offline/provider-failure fallback.
@@ -96,8 +99,8 @@ Exit: domain tests pass without React, Next.js, a network, or provider.
 
 ### Slice 2 — complete deterministic journey
 
-- App shell and accessible stepper.
-- Role, situation, observation, goal, tone, and consent screens.
+- App shell and accessible three-stage stepper.
+- Combined role/situation, safety/support, and consent/confirmation stages.
 - Emergency and caregiver-danger screens.
 - Deterministic result path and session erase.
 - Offline application shell and bundled safety content.
@@ -108,7 +111,7 @@ Exit: all core journeys complete with taps and the provider disabled.
 
 - `POST /api/response-plan`.
 - Input size and enum validation.
-- One model call for non-emergency paired output.
+- One plan-generation call for non-emergency paired output.
 - Schema, source, consent, prohibited-content, and compatibility gates.
 - Typed fallback on missing credentials, timeout, provider error, or invalid
   output.
@@ -118,7 +121,8 @@ failure renders an honest fallback.
 
 ### Slice 4 — multimodal and handoff truth
 
-- Foreground-only short audio capture with review/remove.
+- Foreground-only short audio capture with transcript accept/remove.
+- Deterministic transcript phrase extraction and conflict-safe routing.
 - User-triggered speech synthesis.
 - Copy and Web Share handoffs.
 - Explicit `draft`, `copied`, `share_opened`, `returned`, and `cancelled`
@@ -131,6 +135,8 @@ never claim delivery.
 
 - Lint, typecheck, tests, production build, audit, and secret scan.
 - Accessibility and 390 × 844 browser checks.
+- Keyboard, 200% text zoom, offline, microphone-denial, share-cancellation,
+  transcript-conflict, and 100-request hosted checks.
 - Model-offline and network-offline demonstrations.
 - Challenge traceability and implementation-status update.
 

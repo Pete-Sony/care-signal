@@ -14,13 +14,9 @@ import { CONTRACT_VERSION } from "./contracts";
 
 export type SessionStep =
   | "welcome"
-  | "role"
-  | "situation"
-  | "observations"
-  | "goal"
-  | "relationship"
-  | "tone"
-  | "consent"
+  | "context"
+  | "support"
+  | "confirm"
   | "loading"
   | "emergency"
   | "result";
@@ -39,7 +35,7 @@ export interface SessionState {
 }
 
 export type SessionEvent =
-  | { type: "START"; mode: Mode }
+  | { type: "START"; mode: Mode; role: Role }
   | { type: "SELECT_ROLE"; role: Role }
   | { type: "SELECT_SITUATION"; situationId: SituationId }
   | { type: "SELECT_OBSERVATION"; observationId: ObservationId }
@@ -61,22 +57,14 @@ export const initialSessionState: SessionState = {
 };
 
 const nextStep: Partial<Record<SessionStep, SessionStep>> = {
-  role: "situation",
-  situation: "observations",
-  observations: "goal",
-  goal: "relationship",
-  relationship: "tone",
-  tone: "consent",
+  context: "support",
+  support: "confirm",
 };
 
 const previousStep: Partial<Record<SessionStep, SessionStep>> = {
-  role: "welcome",
-  situation: "role",
-  observations: "situation",
-  goal: "observations",
-  relationship: "goal",
-  tone: "relationship",
-  consent: "tone",
+  context: "welcome",
+  support: "context",
+  confirm: "support",
 };
 
 export function sessionReducer(
@@ -88,10 +76,15 @@ export function sessionReducer(
       return {
         ...initialSessionState,
         mode: event.mode,
-        step: "role",
+        role: event.role,
+        step: "context",
       };
     case "SELECT_ROLE":
-      return { ...state, role: event.role };
+      return {
+        ...state,
+        role: event.role,
+        situationId: state.role === event.role ? state.situationId : undefined,
+      };
     case "SELECT_SITUATION":
       return { ...state, situationId: event.situationId };
     case "SELECT_OBSERVATION":
@@ -118,7 +111,7 @@ export function sessionReducer(
       return step ? { ...state, step } : state;
     }
     case "SUBMIT":
-      return state.step === "consent" && canCreateRequest(state)
+      return state.step === "confirm" && canCreateRequest(state)
         ? { ...state, step: "loading" }
         : state;
     case "SHOW_EMERGENCY":
@@ -134,18 +127,12 @@ export function sessionReducer(
 
 export function canContinue(state: SessionState): boolean {
   switch (state.step) {
-    case "role":
-      return Boolean(state.role);
-    case "situation":
-      return Boolean(state.situationId);
-    case "observations":
-      return state.observationIds.length > 0;
-    case "goal":
-      return Boolean(state.goalId);
-    case "relationship":
-      return Boolean(state.relationshipId);
-    case "tone":
-      return Boolean(state.toneId);
+    case "context":
+      return Boolean(state.role && state.situationId);
+    case "support":
+      return Boolean(state.observationIds.length > 0 && state.goalId);
+    case "confirm":
+      return Boolean(state.relationshipId && state.toneId);
     default:
       return false;
   }
@@ -178,6 +165,7 @@ export function canCreateRequest(
 
 export function createResponsePlanRequest(
   state: SessionState,
+  voiceTranscript?: string,
 ): ResponsePlanRequest {
   if (!canCreateRequest(state)) {
     throw new Error("The session is incomplete.");
@@ -193,6 +181,10 @@ export function createResponsePlanRequest(
     relationshipId: state.relationshipId,
     toneId: state.toneId,
     consentedFields: state.consentedFields,
+    voiceTranscript:
+      voiceTranscript && state.consentedFields.includes("voice_context")
+        ? voiceTranscript
+        : undefined,
     language: "en-IN",
   };
 }

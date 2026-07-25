@@ -28,15 +28,16 @@ requests. Until then, the reviewed fallback is shown honestly.
   The caregiver path supports the person's agency and never becomes a
   monitoring dashboard.
 - **Zero typing:** every core journey completes with large tap choices. A short
-  foreground voice note is optional.
+  foreground voice note is optional, transcribed, and reviewed before use.
 - **Multimodal:** tap and voice input become visual scripts, user-triggered
   read-aloud, copy, and operating-system share output.
-- **GenAI core:** Google Gemini creates the non-emergency paired scripts
+- **GenAI core:** Google Gemini transcribes optional voice and creates the
+  non-emergency paired scripts
   together from bounded context, consent, tone, relationship, reviewed
-  sources, and optional audio.
+  sources, and an explicitly accepted transcript.
 - **Personalized emergency scripts:** deterministic policy immediately routes
-  selected danger observations to 112 and builds a dispatcher script from
-  confirmed observations plus explicit unknowns.
+  selected or transcript-extracted danger observations to 112 and builds a
+  dispatcher script from confirmed observations plus explicit unknowns.
 - **Recovery and prevention:** immediate support and calm-time rehearsal share
   the same communication contract.
 - **Reviewed education:** Gemini may return only source IDs from a versioned,
@@ -63,12 +64,16 @@ It does not:
 
 ## Primary journey
 
-1. The individual chooses **I need support now**.
-2. Large cards capture the moment, observable safety facts, desired support,
-   relationship, and tone.
-3. Local policy handles immediate danger before any request.
-4. The individual explicitly selects which context may shape the scripts and
-   may add up to 15 seconds of voice.
+1. **Role and situation:** the individual chooses **I need support now** and
+   the closest situation.
+2. **Safety and support:** large cards capture one observable fact and desired
+   support. Local policy handles immediate danger before any AI request.
+3. **Personalize and confirm:** relationship, tone, consent, and the exact
+   generation payload are reviewed together.
+4. Optional voice is limited to 15 seconds, transcribed first, and shown for
+   acceptance or removal. Fixed phrase rules recheck safety. A conflict
+   requires confirmation and uses the safer fixed route; Gemini never decides
+   whether an emergency exists.
 5. Gemini creates one structured response containing:
    - the individual's first-person request;
    - a compatible validating caregiver response;
@@ -88,6 +93,11 @@ It does not:
 role + mode + situation + observations + goal + tone + consent
     -> deterministic safety decision in the browser
         -> danger/uncertainty: fixed action + observation-based 112 script
+        -> optional voice: POST /api/transcribe
+            -> type + byte + duration + quota validation
+            -> Gemini transcription only
+            -> visible transcript review
+            -> deterministic phrase extraction + safety reconciliation
         -> non-emergency: POST /api/response-plan
             -> schema and size validation
             -> deterministic safety decision replay
@@ -97,9 +107,11 @@ role + mode + situation + observations + goal + tone + consent
             -> generated plan or labelled reviewed fallback
 ```
 
-Emergency and caregiver-safety routes never call Gemini. The same pure safety
-package runs in the browser, server, and tests. The server rejects an emergency
-request with `SAFETY_ROUTE_REQUIRES_LOCAL_CONTENT`.
+Emergency and caregiver-safety routes never call the plan-generation model.
+Gemini is limited to transcription on the voice endpoint and is never asked to
+classify safety. The same pure phrase extraction and safety packages run in the
+browser, server, and tests. The server rejects an emergency request with
+`SAFETY_ROUTE_REQUIRES_LOCAL_CONTENT`.
 
 Detailed documents:
 
@@ -117,6 +129,8 @@ Detailed documents:
 - Vercel short-lived OIDC authentication in deployed functions
 - `MediaRecorder`, Speech Synthesis, Clipboard, Web Share, and `tel:`
 - bundled service worker, emergency content, sources, and fallbacks
+- Vercel deployment-wide firewall quota plus endpoint-specific application
+  quotas and standard rate-limit response headers
 - Vitest and Playwright Chromium
 - ESLint and a repository secret scanner
 
@@ -125,7 +139,7 @@ background worker.
 
 ## Run locally
 
-Requirements: Node 22 or newer and npm.
+Requirements: Node 24 and npm.
 
 ```bash
 npm install
@@ -166,18 +180,36 @@ npm run build
 npm run test:e2e
 npm run secret:scan
 npm audit
+npm run load:smoke -- https://care-signal-silk.vercel.app
 ```
 
 Current verified evidence:
 
-- 33 deterministic unit/integration tests pass.
-- 6 browser journeys pass at 390 × 844 and desktop sizes.
+- 40 deterministic unit/integration tests pass.
+- 13 browser checks pass across 390 × 844 and desktop, including transcript
+  conflict, keyboard, 200% text zoom/reflow, offline shell, microphone denial,
+  share cancellation, semantics, prevention, and emergency bypass.
 - production build succeeds;
 - dependency audit reports zero vulnerabilities;
 - secret scan passes;
 - emergency API fixture returns HTTP 409 with
   `modelMayGenerate: false`; and
 - desktop home plus mobile result screens passed visual inspection.
+
+## Production capacity and protection
+
+CareSignal is hosted, not a local-only application. The public static shell is
+served through Vercel’s CDN and dynamic work is isolated to two bounded
+serverless endpoints. A deployment-wide Vercel Firewall rule limits `/api/*`
+to 60 requests per minute per IP before a function or model is invoked.
+Application-level quotas add endpoint-specific burst and daily controls, while
+all core safety content and a reviewed response remain available without a
+provider call.
+
+`npm run load:smoke -- <production-url>` issues 100 hosted requests with 20-way
+concurrency and fails on any non-200 or incomplete CareSignal response. This is
+a readiness smoke test, not a substitute for clinical validation, sustained
+load testing, SLO monitoring, or a formal privacy/security review.
 
 ## Failure behavior
 

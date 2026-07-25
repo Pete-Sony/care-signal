@@ -50,6 +50,8 @@ export function createFallbackPlan(
       "I’m here. I will listen, keep this simple, and follow the kind of support you choose.",
     caregiverQuestion:
       "Would you like me to stay, listen, help you leave, or contact someone?",
+    caregiverBoundary:
+      "I can stay calm and help with one step; I will get emergency help if someone may be in immediate danger.",
     sharedAction:
       decision.route === "urgent_support"
         ? "Stay with a trusted adult and contact human support now."

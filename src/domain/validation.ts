@@ -157,5 +157,9 @@ export function projectConsentedContext(request: ResponsePlanRequest) {
     relationshipId: has("relationship")
       ? request.relationshipId
       : "not_shared",
+    voiceTranscript:
+      has("voice_context") && request.voiceTranscript
+        ? request.voiceTranscript
+        : "not_shared",
   };
 }

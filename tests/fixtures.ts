@@ -24,6 +24,8 @@ export const validGeneratedPlan: ResponsePlan = {
   caregiverResponse:
     "I’m here. I can stay without judging or asking lots of questions.",
   caregiverQuestion: "Would quiet company or a short walk help more?",
+  caregiverBoundary:
+    "I can stay and listen; I will get emergency help if someone may be in immediate danger.",
   sharedAction: "Stay together for ten minutes and choose what comes next.",
   rehearsal:
     "Practise the two lines and agree on one sign that means it is time to ask for human help.",

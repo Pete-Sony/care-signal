@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-export const CONTRACT_VERSION = "1.0" as const;
-export const POLICY_VERSION = "care-signal-safety-1" as const;
+export const CONTRACT_VERSION = "1.1" as const;
+export const POLICY_VERSION = "care-signal-safety-2" as const;
 export const CONTENT_VERSION = "care-signal-content-2026-07-25" as const;
-export const PROMPT_VERSION = "care-signal-paired-plan-1" as const;
+export const PROMPT_VERSION = "care-signal-paired-plan-2" as const;
 
 export const RoleSchema = z.enum(["individual", "caregiver"]);
 export const ModeSchema = z.enum(["support_now", "rehearse"]);
@@ -79,9 +79,22 @@ export const ResponsePlanRequestSchema = z
     toneId: ToneIdSchema,
     relationshipId: RelationshipIdSchema,
     consentedFields: z.array(ConsentFieldSchema).max(5),
+    voiceTranscript: z.string().trim().min(1).max(500).optional(),
     language: z.literal("en-IN"),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.voiceTranscript &&
+      !value.consentedFields.includes("voice_context")
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Voice transcript requires explicit voice consent.",
+        path: ["voiceTranscript"],
+      });
+    }
+  });
 
 export const ResponsePlanSchema = z
   .object({
@@ -89,7 +102,7 @@ export const ResponsePlanSchema = z
     individualRequest: z.string().trim().min(1).max(240),
     caregiverResponse: z.string().trim().min(1).max(240),
     caregiverQuestion: z.string().trim().min(1).max(180),
-    caregiverBoundary: z.string().trim().max(180).optional(),
+    caregiverBoundary: z.string().trim().min(1).max(180),
     sharedAction: z.string().trim().min(1).max(180),
     rehearsal: z.string().trim().min(1).max(260),
     sourceIds: z.array(z.string().trim().min(1)).min(1).max(2),
@@ -142,6 +155,12 @@ export interface ResponsePlanEnvelope {
     promptVersion: typeof PROMPT_VERSION;
     provider: string;
     fallbackReason?: string;
+    safetyRoute: SafetyRoute;
+    safetyReasonCode: string;
+    consentedFields: ConsentField[];
+    sourceIds: string[];
+    validationStatus: "passed" | "reviewed_fallback";
+    voiceSafetySignals: ObservationId[];
   };
 }
 

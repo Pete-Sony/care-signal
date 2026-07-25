@@ -17,6 +17,7 @@
     "test:watch": "vitest",
     "secret:scan": "node tools/secret-scan.mjs",
     "smoke:production": "node tools/smoke-production.mjs",
+    "load:smoke": "node tools/load-smoke.mjs",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e && npm run secret:scan"
   },
   "dependencies": {

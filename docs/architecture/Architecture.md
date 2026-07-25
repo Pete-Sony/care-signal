@@ -13,14 +13,20 @@ Responsive Next.js PWA
 ├── zero-typing state machine
 ├── local deterministic safety policy
 ├── bundled emergency, source, and fallback content
-├── optional foreground MediaRecorder input
+├── optional foreground MediaRecorder + transcript review
 ├── browser speech synthesis
 └── OS call/copy/share handoffs
                   │
-                  │ HTTPS for non-emergency requests only
+                  │ bounded HTTPS requests
                   ▼
-Next.js route handler
+Vercel Firewall: deployment-wide /api quota
+                  │
+                  ▼
+Next.js route handlers
 ├── byte and schema validation
+├── endpoint burst and daily quotas
+├── voice transcription endpoint
+├── deterministic transcript danger extraction
 ├── deterministic safety-policy replay
 ├── consent projection
 ├── approved-source selection
@@ -43,7 +49,7 @@ validation. Gemini owns only bounded language composition.
 | Runtime validation | Zod |
 | AI | Vercel AI SDK and AI Gateway with a pinned Google Gemini Flash model |
 | Client state | Reducer with explicit typed events |
-| Audio | Browser `MediaRecorder`, maximum 15 seconds |
+| Audio | Browser `MediaRecorder`, maximum 15 seconds, reviewed transcript |
 | Output | Speech Synthesis, Clipboard, Web Share, and `tel:` |
 | Offline | Web manifest, service worker, bundled safety/fallback content |
 | Unit/API testing | Vitest |
@@ -59,6 +65,7 @@ provider, or messaging service.
 src/
 ├── app/
 │   ├── api/response-plan/route.ts
+│   ├── api/transcribe/route.ts
 │   ├── globals.css
 │   ├── layout.tsx
 │   ├── manifest.ts
@@ -77,7 +84,8 @@ src/
 │   └── validation.ts
 └── server/
     ├── generate-response-plan.ts
-    └── gemini.ts
+    ├── gemini.ts
+    └── rate-limit.ts
 tests/
 ├── safety.test.ts
 ├── validation.test.ts
@@ -89,10 +97,16 @@ Domain modules do not import React, Next.js, browser APIs, or the provider SDK.
 ## Runtime sequence
 
 ```text
-role + mode + situation + observations + goal + tone + consent
+three-stage role/situation + safety/support + consent/confirmation
     -> local safety decision
         -> medical/caregiver danger: fixed local action; zero API calls
-        -> non-emergency: optional audio + explicit review
+        -> optional audio
+            -> /api/transcribe validates type, bytes, and duration
+            -> Gemini returns transcript only; no safety classification
+            -> visible accept/remove review
+            -> deterministic phrase rules reconcile with tap answer
+            -> conflict requires confirmation and takes safer fixed route
+        -> non-emergency reviewed context
             -> POST /api/response-plan
                 -> input validation and policy replay
                 -> allowed source retrieval
@@ -119,7 +133,7 @@ wins and Gemini is not called.
 
 ### Gemini
 
-- interprets optional short user-controlled audio;
+- transcribes optional short user-controlled audio without classifying it;
 - adapts tone and relationship language;
 - creates compatible individual and caregiver scripts together;
 - proposes one question, optional caregiver boundary, and shared action;
@@ -140,7 +154,7 @@ type SafetyRoute =
   | "coordinated_support";
 
 interface ResponsePlanRequest {
-  contractVersion: "1.0";
+  contractVersion: "1.1";
   role: Role;
   mode: Mode;
   situationId: string;
@@ -149,6 +163,7 @@ interface ResponsePlanRequest {
   toneId: string;
   relationshipId: string;
   consentedFields: string[];
+  voiceTranscript?: string;
   language: "en-IN";
 }
 
@@ -157,7 +172,7 @@ interface ResponsePlan {
   individualRequest: string;
   caregiverResponse: string;
   caregiverQuestion: string;
-  caregiverBoundary?: string;
+  caregiverBoundary: string;
   sharedAction: string;
   rehearsal: string;
   sourceIds: string[];
@@ -192,14 +207,16 @@ fragments are never merged into an apparently valid response.
 
 ```text
 permission -> visible foreground recording -> local blob
-  -> include/remove review -> bounded HTTPS upload
-  -> in-memory provider request -> discard
+  -> bounded /api/transcribe upload -> visible transcript
+  -> deterministic danger extraction -> accept/remove/safer-route confirmation
+  -> accepted text in bounded plan request -> discard local audio
 ```
 
 - Recording stops at 15 seconds, navigation, cancellation, or page background.
 - No background recording or persistent audio storage exists.
 - Audio is optional; microphone denial preserves the full journey.
-- Audio and transcripts are excluded from application logs.
+- Gemini never determines whether the transcript describes an emergency.
+- Audio and transcripts are excluded from application logs and persistence.
 
 ## Offline and failure behavior
 
@@ -220,6 +237,8 @@ permission -> visible foreground recording -> local blob
 - Vercel OIDC credentials and system instructions remain server-only.
 - Request content is not logged.
 - Input bytes, MIME, duration, fields, and enums are bounded.
+- A deployment-wide Vercel Firewall rule limits `/api/*` to 60 requests per
+  minute per IP; endpoint code adds finer burst and daily quotas.
 - No database or server-side session exists.
 - No location, contacts, notification, camera, or background permission exists.
 - The service worker caches only public application assets and reviewed public
@@ -235,8 +254,9 @@ permission -> visible foreground recording -> local blob
   prohibited output, and reducer transitions.
 - API tests use a fake provider and test success, timeout, malformed output,
   invented source, prompt injection, and emergency rejection.
-- Browser tests cover individual, caregiver, emergency, fallback, microphone
-  denial, share cancellation, keyboard, and 390 × 844 behavior.
+- Browser tests cover individual, caregiver, emergency, transcript conflict,
+  fallback, microphone denial, share cancellation, keyboard, 200% zoom,
+  offline shell, semantics, and 390 × 844 behavior.
 - Tests use public functions and observable state. They avoid network calls and
   assertions against private implementation details.
 
@@ -247,5 +267,6 @@ permission -> visible foreground recording -> local blob
   long-lived production model key.
 - Pin Node, dependency, model, prompt, policy, content, and contract versions.
 - Support an explicit provider-off demo mode that reports `fallback`.
+- Run the 100-request hosted concurrency smoke before release.
 - Validate the production URL, offline emergency route, and client bundle
   before claiming deployment readiness.

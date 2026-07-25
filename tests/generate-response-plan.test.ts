@@ -41,6 +41,29 @@ describe("generateResponsePlan", () => {
     });
   });
 
+  it("replays transcript safety rules and bypasses the provider on conflict", async () => {
+    const generate = vi.fn();
+    const provider: ResponsePlanProvider = { name: "fake-gemini", generate };
+
+    const result = await generateResponsePlan(
+      {
+        ...normalRequest,
+        consentedFields: [...normalRequest.consentedFields, "voice_context"],
+        voiceTranscript: "They are not responding and I cannot wake them.",
+      },
+      { provider },
+    );
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      decision: {
+        route: "medical_emergency",
+        modelMayGenerate: false,
+      },
+    });
+  });
+
   it("uses a labelled fallback when the provider is unavailable", async () => {
     const result = await generateResponsePlan(normalRequest);
 

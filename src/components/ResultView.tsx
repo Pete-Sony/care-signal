@@ -99,6 +99,13 @@ export function ResultView({ result, onReset }: ResultViewProps) {
           <p className="eyebrow">Individual can say</p>
           <blockquote>{result.plan.individualRequest}</blockquote>
         </article>
+        <section className="shared-action" aria-labelledby="shared-action-title">
+          <span className="step-number">1</span>
+          <div>
+            <p className="eyebrow">One shared next action</p>
+            <h2 id="shared-action-title">{result.plan.sharedAction}</h2>
+          </div>
+        </section>
         <article className="script-card caregiver-script">
           <p className="eyebrow">Caregiver can say</p>
           <blockquote>{result.plan.caregiverResponse}</blockquote>
@@ -109,14 +116,6 @@ export function ResultView({ result, onReset }: ResultViewProps) {
             </p>
           )}
         </article>
-      </section>
-
-      <section className="shared-action" aria-labelledby="shared-action-title">
-        <span className="step-number">1</span>
-        <div>
-          <p className="eyebrow">One shared next action</p>
-          <h2 id="shared-action-title">{result.plan.sharedAction}</h2>
-        </div>
       </section>
 
       <div className="result-actions">
@@ -191,6 +190,56 @@ export function ResultView({ result, onReset }: ResultViewProps) {
           This is a communication draft, not medical advice or confirmation
           that another person received it.
         </p>
+      </details>
+
+      <details className="creation-trace">
+        <summary>How this was created</summary>
+        <p>
+          This trace shows the bounded generation path without exposing hidden
+          reasoning or private credentials.
+        </p>
+        <dl>
+          <div>
+            <dt>Route</dt>
+            <dd>{result.meta.safetyRoute}</dd>
+          </div>
+          <div>
+            <dt>Safety reason</dt>
+            <dd>{result.meta.safetyReasonCode}</dd>
+          </div>
+          <div>
+            <dt>Model / provider</dt>
+            <dd>{result.meta.provider}</dd>
+          </div>
+          <div>
+            <dt>Prompt version</dt>
+            <dd>{result.meta.promptVersion}</dd>
+          </div>
+          <div>
+            <dt>Consented context</dt>
+            <dd>
+              {result.meta.consentedFields.length > 0
+                ? result.meta.consentedFields.join(", ")
+                : "none"}
+            </dd>
+          </div>
+          <div>
+            <dt>Reviewed sources</dt>
+            <dd>{result.meta.sourceIds.join(", ")}</dd>
+          </div>
+          <div>
+            <dt>Validation</dt>
+            <dd>{result.meta.validationStatus}</dd>
+          </div>
+          <div>
+            <dt>Voice safety signals</dt>
+            <dd>
+              {result.meta.voiceSafetySignals.length > 0
+                ? result.meta.voiceSafetySignals.join(", ")
+                : "none"}
+            </dd>
+          </div>
+        </dl>
       </details>
 
       <button className="text-button" onClick={onReset} type="button">
